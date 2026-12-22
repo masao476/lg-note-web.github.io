@@ -2,7 +2,7 @@
   'use strict';
 
   const LGMemo = (root.LGMemo = root.LGMemo || {});
-  LGMemo.APP_VERSION = '1.0.1';
+  LGMemo.APP_VERSION = '1.0.2';
 
   function generateId(prefix = '') {
     let hex = '';

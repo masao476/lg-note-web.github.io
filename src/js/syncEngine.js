@@ -80,9 +80,28 @@
     return true;
   }
 
+  function getChannelBase(note, channel = 'bridge') {
+    if (!note) return null;
+    if (channel === 'cloud') {
+      return note.cloudSyncBase !== undefined ? note.cloudSyncBase : (note.syncBase || null);
+    }
+    return note.bridgeSyncBase !== undefined ? note.bridgeSyncBase : (note.syncBase || null);
+  }
+
+  function setChannelBase(note, channel, baseSnapshot) {
+    if (channel === 'cloud') {
+      note.cloudSyncBase = baseSnapshot;
+    } else {
+      note.bridgeSyncBase = baseSnapshot;
+      note.syncBase = baseSnapshot;
+    }
+    return note;
+  }
+
   function isNoteDirtySinceBridgeSync(note, lastBridgeExportAt) {
-    if (!note.syncBase) return true;
-    if (!noteDataEquals(note, note.syncBase)) return true;
+    const base = getChannelBase(note, 'bridge');
+    if (!base) return true;
+    if (!noteDataEquals(note, base)) return true;
     if (lastBridgeExportAt && note.updatedAt && note.updatedAt > lastBridgeExportAt) return true;
     return false;
   }
@@ -291,7 +310,8 @@
       localEnv = 'lgwan',
       remoteEnv = 'internet',
       remoteDevice = 'remote',
-      assetsExcluded = false
+      assetsExcluded = false,
+      channel = 'bridge' // 'bridge' | 'cloud'
     } = options;
 
     const localMap = new Map();
@@ -328,24 +348,31 @@
         if (remote.deletedAt) {
           // Remote already deleted a note we never had — record tombstone quietly
           stats.unchanged++;
+          const tomb = setChannelBase(
+            {
+              ...serializeNoteForTransfer(remote),
+              conflict: null
+            },
+            channel,
+            snapshotForSyncBase(remote)
+          );
           items.push({
             id: remote.id,
             title: remote.title,
             action: 'tombstone_only',
-            mergedNote: {
-              ...serializeNoteForTransfer(remote),
-              syncBase: snapshotForSyncBase(remote),
-              conflict: null
-            }
+            mergedNote: tomb
           });
           continue;
         }
         stats.added++;
-        const newNote = {
-          ...serializeNoteForTransfer(remote),
-          syncBase: snapshotForSyncBase(remote),
-          conflict: null
-        };
+        const newNote = setChannelBase(
+          {
+            ...serializeNoteForTransfer(remote),
+            conflict: null
+          },
+          channel,
+          snapshotForSyncBase(remote)
+        );
         items.push({ id: remote.id, title: remote.title, action: 'added', mergedNote: newNote });
         continue;
       }
@@ -353,25 +380,48 @@
       // Case 2: Already identical data
       if (noteDataEquals(local, remote)) {
         stats.unchanged++;
-        // Advance syncBase so future delta exports know we're in sync
-        const syncedLocal = {
-          ...LGMemo.utils.deepClone(local),
-          revision: Math.max(local.revision || 1, remote.revision || 1),
-          syncBase: snapshotForSyncBase(local)
-        };
+        // Advance this channel's syncBase so future syncs know we're in sync
+        const syncedLocal = setChannelBase(
+          {
+            ...LGMemo.utils.deepClone(local),
+            revision: Math.max(local.revision || 1, remote.revision || 1)
+          },
+          channel,
+          snapshotForSyncBase(local)
+        );
         items.push({ id: local.id, title: local.title, action: 'unchanged', mergedNote: syncedLocal });
         continue;
       }
 
-      const base = local.syncBase || null;
+      const base = getChannelBase(local, channel);
       const localChanged = !base || !noteDataEquals(local, base);
       const remoteChanged = !base || !noteDataEquals(remote, base);
 
       // Case 3: Only local changed since last sync -> keep local!
       if (localChanged && !remoteChanged) {
         stats.unchanged++;
-        items.push({ id: local.id, title: local.title, action: 'keep_local', mergedNote: LGMemo.utils.deepClone(local) });
+        const kept = setChannelBase(LGMemo.utils.deepClone(local), channel, snapshotForSyncBase(remote));
+        items.push({ id: local.id, title: local.title, action: 'keep_local', mergedNote: kept });
         continue;
+      }
+
+      // Case 3b: No prior base for this channel, but BOTH sides were edited by the exact same device
+      // (e.g., migrating from single syncBase or resuming after interrupted push) -> prefer newer revision without self-conflict
+      if (
+        !base &&
+        local.lastModifiedDevice &&
+        remote.lastModifiedDevice &&
+        local.lastModifiedDevice === remote.lastModifiedDevice
+      ) {
+        const localIsNewer =
+          (local.revision || 1) > (remote.revision || 1) ||
+          ((local.revision || 1) === (remote.revision || 1) && (local.updatedAt || '') >= (remote.updatedAt || ''));
+        if (localIsNewer) {
+          stats.unchanged++;
+          const kept = setChannelBase(LGMemo.utils.deepClone(local), channel, snapshotForSyncBase(remote));
+          items.push({ id: local.id, title: local.title, action: 'keep_local', mergedNote: kept });
+          continue;
+        }
       }
 
       // Case 4: Only remote changed since last sync -> fast-forward!
@@ -380,12 +430,16 @@
         if (isDeletion) stats.deleted++;
         else stats.updated++;
 
-        const updatedNote = {
-          ...serializeNoteForTransfer(remote),
-          revision: Math.max(local.revision || 1, remote.revision || 1),
-          syncBase: snapshotForSyncBase(remote),
-          conflict: null
-        };
+        const updatedNote = setChannelBase(
+          {
+            ...LGMemo.utils.deepClone(local),
+            ...serializeNoteForTransfer(remote),
+            revision: Math.max(local.revision || 1, remote.revision || 1),
+            conflict: null
+          },
+          channel,
+          snapshotForSyncBase(remote)
+        );
         items.push({
           id: local.id,
           title: updatedNote.title,
@@ -456,22 +510,26 @@
 
       if (fieldConflicts.length === 0) {
         // Clean automatic 3-way merge!
+        // Set channel base to remote (what the peer currently holds) so next push cleanly sends our merged result.
         stats.autoMerged++;
-        const autoMergedNote = {
-          ...LGMemo.utils.deepClone(local),
-          title: mergedTitle,
-          content: contentMerge.mergedText,
-          folder: mergedFolder,
-          tags: LGMemo.utils.mergeTagLists(mergedTags, contentMerge.mergedText),
-          pinned: mergedPinned,
-          assets: mergedAssets,
-          deletedAt: local.deletedAt || remote.deletedAt || null,
-          updatedAt: new Date().toISOString(),
-          revision: nextRevision,
-          lastModifiedEnv: localEnv,
-          conflict: null
-        };
-        autoMergedNote.syncBase = snapshotForSyncBase(autoMergedNote);
+        const autoMergedNote = setChannelBase(
+          {
+            ...LGMemo.utils.deepClone(local),
+            title: mergedTitle,
+            content: contentMerge.mergedText,
+            folder: mergedFolder,
+            tags: LGMemo.utils.mergeTagLists(mergedTags, contentMerge.mergedText),
+            pinned: mergedPinned,
+            assets: mergedAssets,
+            deletedAt: local.deletedAt || remote.deletedAt || null,
+            updatedAt: new Date().toISOString(),
+            revision: nextRevision,
+            lastModifiedEnv: localEnv,
+            conflict: null
+          },
+          channel,
+          snapshotForSyncBase(remote)
+        );
         items.push({
           id: local.id,
           title: autoMergedNote.title,
@@ -489,6 +547,7 @@
           assets: mergedAssets,
           conflict: {
             detectedAt: new Date().toISOString(),
+            channel,
             remoteEnv,
             remoteDevice,
             fieldConflicts,
@@ -519,45 +578,57 @@
       return { resolvedNote: note, extraNote: null };
     }
     const remote = note.conflict.remoteNote;
+    const channel = note.conflict.channel || 'bridge';
+    const remoteBase = snapshotForSyncBase(remote);
     const now = new Date().toISOString();
     const nextRev = Math.max(note.revision || 1, remote.revision || 1) + 1;
 
     if (strategy === 'keep_local') {
-      const resolved = {
-        ...LGMemo.utils.deepClone(note),
-        conflict: null,
-        updatedAt: now,
-        revision: nextRev,
-        lastModifiedEnv: env,
-        lastModifiedDevice: deviceId
-      };
-      resolved.syncBase = snapshotForSyncBase(resolved);
+      const resolved = setChannelBase(
+        {
+          ...LGMemo.utils.deepClone(note),
+          conflict: null,
+          updatedAt: now,
+          revision: nextRev,
+          lastModifiedEnv: env,
+          lastModifiedDevice: deviceId
+        },
+        channel,
+        remoteBase
+      );
       return { resolvedNote: resolved, extraNote: null };
     }
 
     if (strategy === 'keep_remote') {
-      const resolved = {
-        ...serializeNoteForTransfer(remote),
-        conflict: null,
-        updatedAt: now,
-        revision: nextRev,
-        lastModifiedEnv: env,
-        lastModifiedDevice: deviceId
-      };
-      resolved.syncBase = snapshotForSyncBase(resolved);
+      const resolved = setChannelBase(
+        {
+          ...LGMemo.utils.deepClone(note),
+          ...serializeNoteForTransfer(remote),
+          conflict: null,
+          updatedAt: now,
+          revision: nextRev,
+          lastModifiedEnv: env,
+          lastModifiedDevice: deviceId
+        },
+        channel,
+        remoteBase
+      );
       return { resolvedNote: resolved, extraNote: null };
     }
 
     if (strategy === 'keep_both') {
-      const resolved = {
-        ...LGMemo.utils.deepClone(note),
-        conflict: null,
-        updatedAt: now,
-        revision: nextRev,
-        lastModifiedEnv: env,
-        lastModifiedDevice: deviceId
-      };
-      resolved.syncBase = snapshotForSyncBase(resolved);
+      const resolved = setChannelBase(
+        {
+          ...LGMemo.utils.deepClone(note),
+          conflict: null,
+          updatedAt: now,
+          revision: nextRev,
+          lastModifiedEnv: env,
+          lastModifiedDevice: deviceId
+        },
+        channel,
+        remoteBase
+      );
 
       const envSuffix = note.conflict.remoteEnv === 'lgwan' ? 'LGWAN側コピー' : 'インターネット側コピー';
       const extraNote = createEmptyNote(
@@ -587,21 +658,24 @@
       customData.tags != null ? customData.tags : mergeTagArrays([], note.tags, remote.tags),
       mergedContent
     );
-    const resolved = {
-      ...LGMemo.utils.deepClone(note),
-      title: mergedTitle,
-      content: mergedContent,
-      folder: mergedFolder,
-      tags: mergedTags,
-      assets: { ...(remote.assets || {}), ...(note.assets || {}) },
-      conflict: null,
-      deletedAt: null,
-      updatedAt: now,
-      revision: nextRev,
-      lastModifiedEnv: env,
-      lastModifiedDevice: deviceId
-    };
-    resolved.syncBase = snapshotForSyncBase(resolved);
+    const resolved = setChannelBase(
+      {
+        ...LGMemo.utils.deepClone(note),
+        title: mergedTitle,
+        content: mergedContent,
+        folder: mergedFolder,
+        tags: mergedTags,
+        assets: { ...(remote.assets || {}), ...(note.assets || {}) },
+        conflict: null,
+        deletedAt: null,
+        updatedAt: now,
+        revision: nextRev,
+        lastModifiedEnv: env,
+        lastModifiedDevice: deviceId
+      },
+      channel,
+      remoteBase
+    );
     return { resolvedNote: resolved, extraNote: null };
   }
 
@@ -609,6 +683,8 @@
     BUNDLE_FORMAT,
     createEmptyNote,
     snapshotForSyncBase,
+    getChannelBase,
+    setChannelBase,
     serializeNoteForTransfer,
     noteDataEquals,
     isNoteDirtySinceBridgeSync,

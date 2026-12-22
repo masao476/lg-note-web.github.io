@@ -909,7 +909,7 @@ flowchart LR
     const updatedNotes = [];
     for (const n of state.notes) {
       if (exportedIds.has(n.id) && !n.conflict) {
-        n.syncBase = syncEngine.snapshotForSyncBase(n);
+        syncEngine.setChannelBase(n, 'bridge', syncEngine.snapshotForSyncBase(n));
         updatedNotes.push(n);
       }
     }
@@ -1106,7 +1106,8 @@ flowchart LR
       localEnv: state.settings.env,
       remoteEnv: parsed.payload.sourceEnv || 'unknown',
       remoteDevice: parsed.payload.sourceDevice || 'unknown',
-      assetsExcluded: !!parsed.payload.assetsExcluded
+      assetsExcluded: !!parsed.payload.assetsExcluded,
+      channel: 'bridge'
     });
 
     state.pendingBridgeImport = { parsed, analysis, filename };
@@ -1259,10 +1260,12 @@ flowchart LR
 
     try {
       const effectiveCloud = getEffectiveCloudConfig();
+      // Pass an immutable snapshot so live keystrokes never mutate the notes being analyzed/pushed
+      const notesSnapshot = utils.deepClone(state.notes);
       const result = await cloudSync.syncWithCloud(
         state.settings.env,
         effectiveCloud,
-        state.notes,
+        notesSnapshot,
         state.settings.deviceName || state.settings.deviceId
       );
 
@@ -1271,7 +1274,8 @@ flowchart LR
           await state.storage.addRevision(snap);
         }
 
-        // Preserve any edits the user typed into the active note while sync was in flight
+        // Preserve any edits the user typed into the active note while sync was in flight,
+        // WHILE still adopting the updated cloudSyncBase that was just pushed to the cloud!
         const editedDuringSync = state.localEditSeq !== syncStartSeq;
         let activeNoteChangedByRemote = false;
         const liveActive = activeIdBeforeSync
@@ -1280,8 +1284,11 @@ flowchart LR
 
         const nextNotes = result.mergedNotes.map((merged) => {
           if (editedDuringSync && liveActive && merged.id === liveActive.id) {
-            // Keep the live in-memory note (only attach conflict metadata if remote conflicted)
-            return merged.conflict ? { ...liveActive, conflict: merged.conflict } : liveActive;
+            return {
+              ...liveActive,
+              cloudSyncBase: merged.cloudSyncBase !== undefined ? merged.cloudSyncBase : liveActive.cloudSyncBase,
+              conflict: merged.conflict || liveActive.conflict || null
+            };
           }
           return merged;
         });

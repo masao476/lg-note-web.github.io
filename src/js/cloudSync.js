@@ -369,7 +369,8 @@
     const analysis = LGMemo.syncEngine.analyzeSync(localNotes, remoteNotes, {
       localEnv: 'internet',
       remoteEnv: 'internet',
-      remoteDevice: (pullRes.remoteMeta && pullRes.remoteMeta.sourceDevice) || 'cloud'
+      remoteDevice: (pullRes.remoteMeta && pullRes.remoteMeta.sourceDevice) || 'cloud',
+      channel: 'cloud'
     });
 
     // Build merged note map
@@ -417,10 +418,10 @@
     let pushRes = null;
     if (needsPush) {
       pushRes = await adapter.push(cloudConfig, mergedNotes, deviceId);
-      // After successful push, advance syncBase for non-conflicted notes
+      // After successful push, advance ONLY cloudSyncBase for non-conflicted notes (preserve bridgeSyncBase!)
       for (const n of mergedNotes) {
         if (!n.conflict) {
-          n.syncBase = LGMemo.syncEngine.snapshotForSyncBase(n);
+          n.cloudSyncBase = LGMemo.syncEngine.snapshotForSyncBase(n);
         }
       }
     }

@@ -565,6 +565,93 @@ test('Direct paste of GitHub Gist JSON or escaped \\n snippet decrypts cleanly, 
   assertEqual(cloudSync.normalizeGistId('  aa5a315d61ae9438b18d  '), 'aa5a315d61ae9438b18d', 'trims raw Gist ID');
 });
 
+// 17. Continuous editing during in-flight cloud push MUST NOT self-conflict on next sync
+test('Continuous typing while cloud push is in flight causes zero self-conflicts', () => {
+  const note = syncEngine.createEmptyNote({ id: 'n_live', title: '編集中', content: 'A' }, 'internet', 'Net-PC');
+  note.cloudSyncBase = syncEngine.snapshotForSyncBase(note);
+
+  // User types "B" -> Sync 1 snapshots "AB" and pushes "AB" to Gist
+  const pushedVersion = { ...utils.deepClone(note), content: 'AB', revision: 2 };
+  const gistAfterPush = syncEngine.serializeNoteForTransfer(pushedVersion);
+  const pushedCloudBase = syncEngine.snapshotForSyncBase(pushedVersion);
+
+  // Meanwhile user kept typing "C", and app preserves live note WHILE adopting pushedCloudBase
+  const liveNote = {
+    ...utils.deepClone(note),
+    content: 'ABC',
+    revision: 3,
+    cloudSyncBase: pushedCloudBase
+  };
+
+  // Sync 2 pulls Gist ("AB") against liveNote ("ABC")
+  const sync2 = syncEngine.analyzeSync([liveNote], [gistAfterPush], {
+    localEnv: 'internet',
+    remoteEnv: 'internet',
+    channel: 'cloud'
+  });
+  assertEqual(sync2.stats.conflict, 0, 'zero conflicts');
+  assertEqual(sync2.items[0].action, 'keep_local', 'keeps newer local ABC to push next');
+  assertEqual(sync2.items[0].mergedNote.content, 'ABC', 'ABC preserved');
+});
+
+// 18. Resolving a conflict must not re-conflict or roll back on the very next cloud sync
+test('Resolving conflict sets channel base to remote so next sync cleanly pushes resolved note', () => {
+  const base = syncEngine.createEmptyNote({ id: 'n_res', title: '議事録', content: '元テキスト' }, 'internet', 'PC-A');
+  base.cloudSyncBase = syncEngine.snapshotForSyncBase(base);
+
+  const local = { ...utils.deepClone(base), content: 'PC-Aの編集', revision: 2 };
+  const remote = { ...syncEngine.serializeNoteForTransfer(base), content: 'PC-Bの編集', revision: 2, lastModifiedDevice: 'PC-B' };
+
+  const first = syncEngine.analyzeSync([local], [remote], { localEnv: 'internet', remoteEnv: 'internet', channel: 'cloud' });
+  assertEqual(first.stats.conflict, 1, 'initial real conflict detected');
+
+  // User resolves with keep_local
+  const { resolvedNote } = syncEngine.resolveConflict(first.items[0].mergedNote, 'keep_local', {}, 'internet', 'PC-A');
+  assertEqual(resolvedNote.conflict, null, 'conflict cleared');
+
+  // Next sync runs while Gist STILL has remote ("PC-Bの編集")
+  const next = syncEngine.analyzeSync([resolvedNote], [remote], { localEnv: 'internet', remoteEnv: 'internet', channel: 'cloud' });
+  assertEqual(next.stats.conflict, 0, 'NO re-conflict');
+  assertEqual(next.items[0].action, 'keep_local', 'keeps resolved local instead of rolling back to remote');
+  assertEqual(next.items[0].mergedNote.content, 'PC-Aの編集', 'resolved content preserved for push');
+});
+
+// 19. Dual-channel isolation: LGWAN bridge import must not corrupt Cloud syncBase
+test('Importing LGWAN changes preserves cloudSyncBase so cloud auto-sync pushes without conflict', () => {
+  const note = syncEngine.createEmptyNote({ id: 'n_dual', title: '連携メモ', content: '初期版' }, 'internet', 'Work-Net');
+  const initSnap = syncEngine.snapshotForSyncBase(note);
+  note.cloudSyncBase = initSnap;
+  note.bridgeSyncBase = initSnap;
+  const gistOld = syncEngine.serializeNoteForTransfer(note);
+
+  // LGWAN edits note and sends via copy-paste bridge
+  const fromLgwan = {
+    ...syncEngine.serializeNoteForTransfer(note),
+    content: 'LGWANで更新した版',
+    revision: 2,
+    lastModifiedEnv: 'lgwan',
+    lastModifiedDevice: 'LG-PC'
+  };
+  const bridgeAnalysis = syncEngine.analyzeSync([note], [fromLgwan], {
+    localEnv: 'internet',
+    remoteEnv: 'lgwan',
+    channel: 'bridge'
+  });
+  assertEqual(bridgeAnalysis.stats.updated, 1, 'LGWAN update applied');
+  const afterBridge = bridgeAnalysis.items[0].mergedNote;
+  assertEqual(afterBridge.content, 'LGWANで更新した版', 'content updated from LGWAN');
+
+  // Immediately after, Internet PC auto-syncs with Gist (which still has '初期版')
+  const cloudAnalysis = syncEngine.analyzeSync([afterBridge], [gistOld], {
+    localEnv: 'internet',
+    remoteEnv: 'internet',
+    channel: 'cloud'
+  });
+  assertEqual(cloudAnalysis.stats.conflict, 0, 'zero cloud conflicts after LGWAN import');
+  assertEqual(cloudAnalysis.items[0].action, 'keep_local', 'keeps LGWAN update to push to Gist');
+  assertEqual(cloudAnalysis.items[0].mergedNote.content, 'LGWANで更新した版', 'NOT overwritten back to old Gist version');
+});
+
 print(`\nSummary: ${passed} passed, ${failed} failed`);
 if (failed > 0) {
   throw new Error(`${failed} test(s) failed`);
