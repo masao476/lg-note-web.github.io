@@ -42,6 +42,9 @@ python3 scripts/build.py
 - `dist/lgwan-memo-standalone.html` — **LGWAN端末用**（この1ファイルをLGWANへ持ち込み、ブラウザで開くだけ）
 - `dist/web/` — **インターネット側用**（GitHub Pages / Cloudflare Pages 等に配置するとPC・スマホのPWAとして利用可能）
 
+- **スマホから使う場合（GitHub Pages 公開手順）**
+  - 詳しい手順・PWAホーム画面追加・自動デプロイ方法は [docs/GITHUB_PAGES_GUIDE.md](docs/GITHUB_PAGES_GUIDE.md) を参照してください。
+
 ### 2. ローカルでの動作確認
 
 ```bash
