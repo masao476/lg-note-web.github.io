@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lg-note-cache-v2';
+const CACHE_NAME = 'lg-note-cache-v3';
 const ASSETS = [
   './',
   './index.html',

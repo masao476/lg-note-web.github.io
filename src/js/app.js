@@ -43,6 +43,9 @@
     lastCloudSyncAt: null,
     cloudSyncStatus: 'idle', // 'idle' | 'syncing' | 'ok' | 'error'
     lastCloudSyncError: '',
+    localEditSeq: 0,
+    isContentComposing: false,
+    isTagComposing: false,
     pendingBridgeImport: null,
     activeHistoryRevisions: [],
     selectedRevId: null,
@@ -1246,6 +1249,14 @@ flowchart LR
     state.cloudSyncStatus = 'syncing';
     updateCloudSyncButton();
 
+    // Track edits made WHILE the network request is in flight so we never clobber live typing
+    const syncStartSeq = state.localEditSeq;
+    const activeBeforeSync = getActiveNote();
+    const activeIdBeforeSync = activeBeforeSync ? activeBeforeSync.id : null;
+    const activeSnapshotBeforeSync = activeBeforeSync
+      ? { title: activeBeforeSync.title, content: activeBeforeSync.content }
+      : null;
+
     try {
       const effectiveCloud = getEffectiveCloudConfig();
       const result = await cloudSync.syncWithCloud(
@@ -1259,8 +1270,34 @@ flowchart LR
         for (const snap of result.snapshots || []) {
           await state.storage.addRevision(snap);
         }
-        state.notes = result.mergedNotes;
+
+        // Preserve any edits the user typed into the active note while sync was in flight
+        const editedDuringSync = state.localEditSeq !== syncStartSeq;
+        let activeNoteChangedByRemote = false;
+        const liveActive = activeIdBeforeSync
+          ? state.notes.find((n) => n.id === activeIdBeforeSync)
+          : null;
+
+        const nextNotes = result.mergedNotes.map((merged) => {
+          if (editedDuringSync && liveActive && merged.id === liveActive.id) {
+            // Keep the live in-memory note (only attach conflict metadata if remote conflicted)
+            return merged.conflict ? { ...liveActive, conflict: merged.conflict } : liveActive;
+          }
+          return merged;
+        });
+
+        state.notes = nextNotes;
         await state.storage.saveNotesBulk(state.notes);
+
+        const activeAfterSync = getActiveNote();
+        if (activeAfterSync && activeSnapshotBeforeSync) {
+          activeNoteChangedByRemote =
+            !editedDuringSync &&
+            (activeAfterSync.title !== activeSnapshotBeforeSync.title ||
+              activeAfterSync.content !== activeSnapshotBeforeSync.content);
+        } else if (!activeBeforeSync && activeAfterSync) {
+          activeNoteChangedByRemote = true;
+        }
 
         if (result.newGistId && result.newGistId !== state.settings.cloud.gistId) {
           state.settings.cloud.gistId = result.newGistId;
@@ -1272,7 +1309,21 @@ flowchart LR
         state.lastCloudSyncError = '';
         await state.storage.setMeta('lastCloudSyncAt', result.syncedAt);
         state.cloudSyncStatus = 'ok';
-        renderAll();
+
+        // Avoid touching textarea.value while user is typing / composing IME unless remote actually changed it
+        renderSidebar();
+        renderNoteList();
+        updateStorageFooter();
+        if (activeNoteChangedByRemote && !state.isContentComposing) {
+          renderEditor();
+        } else if (activeAfterSync) {
+          $('conflict-banner').classList.toggle('hidden', !activeAfterSync.conflict);
+          updateEditorStats(activeAfterSync);
+        }
+
+        if (editedDuringSync && canAutoCloudSync()) {
+          scheduleCloudPushAfterEdit();
+        }
 
         if (result.stats.conflict > 0) {
           showToast(`クラウド同期で競合が ${result.stats.conflict}件 見つかりました。`, 'warn', 5000);
@@ -1679,6 +1730,7 @@ flowchart LR
     titleInput.addEventListener('input', () => {
       const note = getActiveNote();
       if (!note) return;
+      state.localEditSeq++;
       note.title = titleInput.value;
       persistNote(note, false);
     });
@@ -1693,7 +1745,14 @@ flowchart LR
     });
 
     const tagInput = $('note-tag-input');
+    tagInput.addEventListener('compositionstart', () => {
+      state.isTagComposing = true;
+    });
+    tagInput.addEventListener('compositionend', () => {
+      state.isTagComposing = false;
+    });
     tagInput.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229 || state.isTagComposing) return;
       if (e.key === 'Enter' || e.key === ',') {
         e.preventDefault();
         addTagToActiveNote(tagInput.value);
@@ -1791,9 +1850,10 @@ flowchart LR
       showToast(`${unused.length}枚の未使用画像を整理しました。`, 'success');
     });
 
-    // Markdown Textarea
+    // Markdown Textarea (IME-safe editing & Tab indentation)
     const contentInput = $('note-content-input');
     const debouncedPersistContent = utils.debounce(async () => {
+      if (state.isContentComposing) return;
       const note = getActiveNote();
       if (!note) return;
       note.tags = utils.mergeTagLists(note.tags, note.content);
@@ -1801,9 +1861,15 @@ flowchart LR
       await persistNote(note, true);
     }, 350);
 
-    contentInput.addEventListener('input', () => {
+    contentInput.addEventListener('compositionstart', () => {
+      state.isContentComposing = true;
+    });
+
+    contentInput.addEventListener('compositionend', () => {
+      state.isContentComposing = false;
       const note = getActiveNote();
       if (!note) return;
+      state.localEditSeq++;
       note.content = contentInput.value;
       updateEditorStats(note);
       updateAssetsBadge(note);
@@ -1811,8 +1877,24 @@ flowchart LR
       debouncedPersistContent();
     });
 
-    // Tab indentation inside Markdown editor
+    contentInput.addEventListener('input', () => {
+      const note = getActiveNote();
+      if (!note) return;
+      state.localEditSeq++;
+      note.content = contentInput.value;
+      updateEditorStats(note);
+      updateAssetsBadge(note);
+      renderActivePreview();
+      if (!state.isContentComposing) {
+        debouncedPersistContent();
+      }
+    });
+
+    // Tab indentation inside Markdown editor (skip during Japanese IME composition!)
     contentInput.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229 || state.isContentComposing) {
+        return;
+      }
       if (e.key === 'Tab') {
         e.preventDefault();
         insertAtCursor(contentInput, '  ', '', '');
