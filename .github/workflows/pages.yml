@@ -21,23 +21,22 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Checkout repository (SHA-256 compatible)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf repo
+          git clone --depth=1 --branch "${GITHUB_REF_NAME:-main}" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
 
       - name: Build static PWA web bundle
         run: |
-          python3 scripts/build.py
-          touch dist/web/.nojekyll
+          python3 repo/scripts/build.py
+          touch repo/dist/web/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist/web
+          path: repo/dist/web
 
       - name: Deploy to GitHub Pages
         id: deployment
