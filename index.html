@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LG-Note | LGWAN・インターネット連携 Markdownメモ</title>
+  <meta name="description" content="LGWAN環境とインターネット環境を安全・最小手間で連携できる完全オフライン対応Markdownメモアプリ" />
+  <meta name="theme-color" content="#1e293b" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="src/styles/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn mobile-only" title="メニュー開閉" aria-label="メニュー開閉">☰</button>
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true">M↓</span>
+          <span class="brand-name">LG-Note</span>
+        </div>
+        <button id="btn-env-badge" class="env-badge env-lgwan" title="動作環境・同期設定を開く">
+          <span class="env-dot"></span>
+          <span id="env-badge-label">LGWAN</span>
+        </button>
+      </div>
+
+      <div class="top-bar-center">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input
+            id="global-search"
+            type="search"
+            placeholder="全文検索（タイトル・本文・タグ・フォルダ） [Ctrl+K]"
+            autocomplete="off"
+          />
+          <button id="btn-clear-search" class="clear-search-btn hidden" title="検索をクリア">×</button>
+        </div>
+      </div>
+
+      <div class="top-bar-right">
+        <button id="btn-cloud-sync" class="action-btn cloud-sync-btn hidden" title="インターネット側クラウドと今すぐ同期">
+          <span id="cloud-sync-dot" class="sync-dot"></span>
+          <span id="cloud-sync-label">自動同期</span>
+        </button>
+        <button id="btn-bridge-sync" class="action-btn primary-outline" title="LGWAN ⇔ インターネット 暗号化テキストコピペ連携">
+          🔐 LGWAN連携
+          <span id="bridge-dirty-badge" class="pill-count hidden">0</span>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="設定（環境・クラウド自動同期・画像）" aria-label="設定">⚙</button>
+        <button id="btn-theme" class="icon-btn" title="ライト／ダーク切替" aria-label="テーマ切替">◐</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Workspace -->
+    <div class="workspace">
+      <!-- Pane 1: Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-scroll">
+          <section class="nav-section">
+            <div class="nav-list" id="quick-views">
+              <button class="nav-item active" data-view="all">
+                <span class="nav-label">すべてのメモ</span>
+                <span class="nav-count" id="count-all">0</span>
+              </button>
+              <button class="nav-item" data-view="pinned">
+                <span class="nav-label">ピン留め</span>
+                <span class="nav-count" id="count-pinned">0</span>
+              </button>
+              <button class="nav-item" data-view="unsynced">
+                <span class="nav-label">未連携の変更</span>
+                <span class="nav-count" id="count-unsynced">0</span>
+              </button>
+              <button class="nav-item" data-view="conflicts">
+                <span class="nav-label">競合あり</span>
+                <span class="nav-count danger hidden" id="count-conflicts">0</span>
+              </button>
+              <button class="nav-item" data-view="trash">
+                <span class="nav-label">ゴミ箱</span>
+                <span class="nav-count" id="count-trash">0</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="nav-section">
+            <div class="section-header">
+              <span>フォルダ</span>
+              <button id="btn-new-folder" class="text-mini-btn" title="新しいフォルダでメモを作成">＋新規</button>
+            </div>
+            <div id="folder-tree" class="folder-tree"></div>
+          </section>
+
+          <section class="nav-section">
+            <div class="section-header">
+              <span>タグ</span>
+            </div>
+            <div id="tag-list" class="tag-cloud"></div>
+          </section>
+        </div>
+
+        <div class="sidebar-footer">
+          <div id="storage-status" class="storage-status">ローカル保存</div>
+          <div id="last-bridge-status" class="storage-sub">LGWAN連携: 未実施</div>
+        </div>
+      </aside>
+
+      <!-- Pane 2: Note List -->
+      <section id="note-list-pane" class="note-list-pane">
+        <div class="pane-header">
+          <div class="pane-title-wrap">
+            <h2 id="list-filter-title" class="pane-title">すべてのメモ</h2>
+            <span id="list-result-count" class="muted-count">0件</span>
+          </div>
+          <div class="pane-actions">
+            <select id="sort-select" class="compact-select" title="並び替え">
+              <option value="updated">更新順</option>
+              <option value="created">作成順</option>
+              <option value="title">名前順</option>
+            </select>
+            <button id="btn-new-note" class="action-btn primary" title="新規メモ作成 [Ctrl+N]">＋ 新規</button>
+          </div>
+        </div>
+        <div id="note-list" class="note-list"></div>
+      </section>
+
+      <!-- Pane 3: Editor & Preview -->
+      <main id="editor-pane" class="editor-pane">
+        <!-- Empty State -->
+        <div id="editor-empty" class="editor-empty">
+          <div class="empty-card">
+            <div class="empty-icon">✎</div>
+            <h3>メモを選択するか、新規作成してください</h3>
+            <p>Markdownの記述、Mermaid図の作成、画像の自動圧縮貼り付け、LGWAN⇔インターネット暗号化コピペ同期がすべてブラウザ内で完結します。</p>
+            <div class="empty-actions">
+              <button id="btn-empty-new" class="action-btn primary">＋ 新しいメモを作成</button>
+              <button id="btn-empty-import" class="action-btn">🔐 暗号化テキストで同期</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Editor -->
+        <div id="editor-active" class="editor-active hidden">
+          <!-- Conflict Banner -->
+          <div id="conflict-banner" class="conflict-banner hidden">
+            <div class="conflict-banner-text">
+              <strong>同期競合が検出されています</strong>
+              <span>ローカルと相手側で同じ箇所が編集されました。内容を確認して統合してください。</span>
+            </div>
+            <button id="btn-open-conflict" class="action-btn danger">競合を解決する</button>
+          </div>
+
+          <!-- Trash Banner -->
+          <div id="trash-banner" class="trash-banner hidden">
+            <span>このメモはゴミ箱にあります。</span>
+            <div class="banner-actions">
+              <button id="btn-restore-note" class="action-btn primary">復元する</button>
+              <button id="btn-purge-note" class="action-btn danger-outline">完全に削除</button>
+            </div>
+          </div>
+
+          <!-- Note Header -->
+          <div class="editor-header">
+            <div class="editor-title-row">
+              <button id="btn-back-to-list" class="icon-btn mobile-only" title="一覧へ戻る">←</button>
+              <input id="note-title-input" class="note-title-input" type="text" placeholder="タイトルを入力..." />
+              <div class="editor-header-actions">
+                <div class="segmented-control" role="group" aria-label="表示モード">
+                  <button class="seg-btn" data-mode="edit" title="編集のみ">編集</button>
+                  <button class="seg-btn active" data-mode="split" title="分割表示">分割</button>
+                  <button class="seg-btn" data-mode="preview" title="プレビューのみ">プレビュー</button>
+                </div>
+                <button id="btn-pin-note" class="icon-btn" title="ピン留め切替">★</button>
+                <button id="btn-history" class="icon-btn" title="変更履歴を表示">⏱</button>
+                <button id="btn-export-md" class="icon-btn" title="Markdown (.md) 出力">⬇</button>
+                <button id="btn-delete-note" class="icon-btn danger-hover" title="ゴミ箱へ移動">🗑</button>
+              </div>
+            </div>
+
+            <div class="editor-meta-row">
+              <label class="meta-field">
+                <span class="meta-label">フォルダ</span>
+                <input
+                  id="note-folder-input"
+                  class="meta-input"
+                  type="text"
+                  list="folder-datalist"
+                  placeholder="例: 業務/会議"
+                />
+                <datalist id="folder-datalist"></datalist>
+              </label>
+
+              <div class="meta-tags-wrap">
+                <span class="meta-label">タグ</span>
+                <div id="note-tags-chips" class="tags-chips"></div>
+                <input
+                  id="note-tag-input"
+                  class="tag-add-input"
+                  type="text"
+                  placeholder="+ タグ追加 (Enter)"
+                />
+              </div>
+            </div>
+          </div>
+
+          <!-- Markdown Toolbar -->
+          <div class="editor-toolbar">
+            <div class="toolbar-group">
+              <button class="tb-btn" data-md="h2" title="見出し">H2</button>
+              <button class="tb-btn" data-md="bold" title="太字"><strong>B</strong></button>
+              <button class="tb-btn" data-md="italic" title="斜体"><em>I</em></button>
+              <button class="tb-btn" data-md="strike" title="打ち消し線"><s>S</s></button>
+              <button class="tb-btn" data-md="code" title="インラインコード">&lt;/&gt;</button>
+              <button class="tb-btn" data-md="codeblock" title="コードブロック">{ }</button>
+            </div>
+            <div class="toolbar-divider"></div>
+            <div class="toolbar-group">
+              <button class="tb-btn" data-md="ul" title="箇条書き">• リスト</button>
+              <button class="tb-btn" data-md="task" title="チェックリスト">☑ タスク</button>
+              <button class="tb-btn" data-md="quote" title="引用">❝ 引用</button>
+              <button class="tb-btn" data-md="table" title="表を挿入">⊞ 表</button>
+            </div>
+            <div class="toolbar-divider"></div>
+            <div class="toolbar-group">
+              <div class="dropdown-wrap">
+                <button id="btn-mermaid-menu" class="tb-btn accent" title="Mermaid図テンプレートを挿入">◇ Mermaid図 ▾</button>
+                <div id="mermaid-dropdown" class="dropdown-menu hidden"></div>
+              </div>
+              <button id="btn-insert-image" class="tb-btn" title="画像を自動圧縮して挿入（貼り付け・D&Dも可）">🖼 画像</button>
+              <input id="image-file-input" type="file" accept="image/*" multiple class="hidden" />
+              <span id="note-assets-info" class="assets-info hidden"></span>
+            </div>
+          </div>
+
+          <!-- Split Content Area -->
+          <div id="editor-body" class="editor-body mode-split">
+            <div class="editor-input-pane">
+              <textarea
+                id="note-content-input"
+                class="markdown-textarea"
+                spellcheck="false"
+                placeholder="Markdownでメモを記述...&#10;&#10;・スクリーンショットを Ctrl+V で貼り付けると自動圧縮して挿入されます&#10;・```mermaid でフローチャートやシーケンス図を描けます&#10;・#タグ名 で自動的にタグが付与されます"
+              ></textarea>
+            </div>
+            <div class="editor-preview-pane">
+              <article id="markdown-preview" class="markdown-body"></article>
+            </div>
+          </div>
+
+          <!-- Editor Status Footer -->
+          <div class="editor-footer">
+            <span id="editor-stats">0文字 / 0行</span>
+            <span id="editor-sync-state">保存済み</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Global Drag & Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-box">
+      <div class="drop-overlay-icon">⇄</div>
+      <h3>ファイルをドロップして取り込み</h3>
+      <p>LGWAN連携用ファイル（.txt / .json）または Markdown（.md）に対応しています</p>
+    </div>
+  </div>
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="modal-backdrop hidden"></div>
+
+  <!-- Modal 1: LGWAN Bridge Sync Center (Encrypted Copy-Paste) -->
+  <div id="modal-bridge" class="modal modal-wide hidden" role="dialog" aria-modal="true" aria-labelledby="modal-bridge-title">
+    <div class="modal-header">
+      <h3 id="modal-bridge-title">🔐 LGWAN ⇔ インターネット 暗号化コピペ連携</h3>
+      <button class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="bridge-flow-guide">
+        <div class="flow-step"><span class="flow-badge">1</span> パスフレーズで暗号化コピー</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-step"><span class="flow-badge">2</span> 相手環境へテキスト貼り付け</div>
+        <span class="flow-arrow">→</span>
+        <div class="flow-step"><span class="flow-badge">3</span> 復号＆3-way自動マージ</div>
+      </div>
+
+      <!-- Shared Passphrase Bar -->
+      <div class="passphrase-bar">
+        <div class="passphrase-head">
+          <label class="field-label" for="bridge-passphrase">
+            🔑 共有パスフレーズ（LGWAN側・インターネット側で同じパスフレーズを使用）
+          </label>
+          <span class="crypto-spec-badge">PBKDF2-SHA256 + ChaCha20 + HMAC-SHA256</span>
+        </div>
+        <div class="passphrase-row">
+          <div class="passphrase-input-wrap">
+            <input
+              id="bridge-passphrase"
+              type="password"
+              class="text-input full-input"
+              placeholder="4文字以上の共有パスフレーズを入力..."
+              autocomplete="off"
+            />
+            <button id="btn-toggle-passphrase" type="button" class="icon-btn" title="パスフレーズを表示／隠す">👁</button>
+          </div>
+          <button id="btn-gen-passphrase" type="button" class="action-btn" title="安全なランダムパスフレーズを生成">🎲 自動生成</button>
+          <label class="checkbox-label">
+            <input id="bridge-remember-pass" type="checkbox" checked />
+            このブラウザに記憶
+          </label>
+        </div>
+      </div>
+
+      <div class="bridge-grid">
+        <!-- Export (Copy) Card -->
+        <div class="bridge-card">
+          <h4>① 暗号化テキストを作成してコピー（送信側）</h4>
+          <div class="bridge-summary-box" id="bridge-export-summary"></div>
+
+          <div class="form-row-inline">
+            <label class="radio-label">
+              <input type="radio" name="export-mode" value="delta" checked />
+              差分のみ（推奨）
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="export-mode" value="full" />
+              全件（初回・完全同期）
+            </label>
+          </div>
+
+          <div class="form-col-compact">
+            <label class="checkbox-label">
+              <input id="bridge-exclude-assets" type="checkbox" />
+              画像を除外して文字数を軽量化（相手側の既存画像は維持）
+            </label>
+            <div class="form-row-inline">
+              <label class="checkbox-label">
+                <input id="bridge-enable-chunk" type="checkbox" />
+                VDI文字数制限向けに分割
+              </label>
+              <select id="bridge-chunk-size" class="compact-select" title="1パートあたりの最大文字数">
+                <option value="8000">8,000文字ごと</option>
+                <option value="16000" selected>16,000文字ごと</option>
+                <option value="32000">32,000文字ごと</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="btn-do-bridge-copy" class="action-btn primary full-width">🔐 暗号化テキストを生成してコピー</button>
+
+          <!-- Generated Encrypted Output -->
+          <div id="bridge-copy-output-wrap" class="sync-output-wrap hidden">
+            <div id="bridge-copy-meta" class="sync-output-meta"></div>
+            <div id="bridge-chunk-buttons" class="chunk-list hidden"></div>
+            <div id="bridge-single-output">
+              <textarea id="bridge-copy-output" class="sync-code-box" readonly spellcheck="false"></textarea>
+              <div class="form-row-inline" style="justify-content: flex-end; margin-top: 6px;">
+                <button id="btn-recopy-output" type="button" class="action-btn">📋 もう一度コピー</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Import (Paste) Card -->
+        <div class="bridge-card">
+          <h4>② 暗号化テキストを貼り付けて取り込み（受信側）</h4>
+          <p class="help-text">
+            相手側でコピーした暗号化テキストを貼り付けてください。分割コピーした場合は、パート1〜最後まで順番に貼り足すと自動結合されます。
+          </p>
+          <div id="bridge-paste-status" class="paste-status-bar hidden"></div>
+          <textarea
+            id="bridge-paste-input"
+            class="sync-code-box paste-box"
+            spellcheck="false"
+            placeholder="ここに -----BEGIN LGNOTE SYNC----- から始まる暗号化テキストを貼り付け (Ctrl+V)..."
+          ></textarea>
+          <div class="form-row-inline" style="justify-content: space-between;">
+            <div class="form-row-inline">
+              <button id="btn-paste-clipboard" type="button" class="action-btn">📋 貼り付け</button>
+              <button id="btn-clear-paste" type="button" class="action-btn">クリア</button>
+            </div>
+            <button id="btn-decrypt-preview" type="button" class="action-btn primary">🔓 復号してプレビュー</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Import Preview Area -->
+      <div id="bridge-import-preview" class="bridge-preview hidden">
+        <div class="bridge-preview-header">
+          <h4>取り込みプレビュー</h4>
+          <span id="bridge-checksum-badge" class="status-pill"></span>
+        </div>
+        <div id="bridge-preview-meta" class="help-text"></div>
+        <div id="bridge-preview-stats" class="stat-pills"></div>
+        <div id="bridge-preview-list" class="preview-item-list"></div>
+        <div class="modal-footer-inline">
+          <button id="btn-cancel-bridge-import" class="action-btn">キャンセル</button>
+          <button id="btn-apply-bridge-import" class="action-btn primary">この内容で同期を適用する</button>
+        </div>
+      </div>
+
+      <!-- Optional File Backup / Transfer Fallback -->
+      <details class="file-fallback-details">
+        <summary>📁 暗号化ファイルとして書き出し／取り込み（大容量バックアップ用・任意）</summary>
+        <div class="file-fallback-body">
+          <button id="btn-do-bridge-file-export" type="button" class="action-btn">⬇ 暗号化.txtファイルを保存</button>
+          <button id="btn-pick-bridge-file" type="button" class="action-btn">📂 ファイルから読み込み</button>
+          <input id="bridge-file-input" type="file" accept=".txt,.json,.mdsync" class="hidden" />
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Modal 2: Conflict Resolver -->
+  <div id="modal-conflict" class="modal modal-wide hidden" role="dialog" aria-modal="true" aria-labelledby="modal-conflict-title">
+    <div class="modal-header">
+      <h3 id="modal-conflict-title">⚠ 同期競合の解決</h3>
+      <button class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="conflict-meta-info" class="help-text"></p>
+      <div class="conflict-compare-grid">
+        <div class="conflict-col">
+          <div class="conflict-col-head local">ローカル側（現在）</div>
+          <div id="conflict-local-meta" class="conflict-meta-box"></div>
+          <pre id="conflict-local-body" class="conflict-pre"></pre>
+        </div>
+        <div class="conflict-col">
+          <div class="conflict-col-head remote">相手側（取り込みデータ）</div>
+          <div id="conflict-remote-meta" class="conflict-meta-box"></div>
+          <pre id="conflict-remote-body" class="conflict-pre"></pre>
+        </div>
+      </div>
+
+      <div class="conflict-manual-box">
+        <label class="field-label" for="conflict-manual-title">マージ後のタイトル</label>
+        <input id="conflict-manual-title" type="text" class="text-input" />
+        <label class="field-label" for="conflict-manual-content">
+          マージ編集エリア（<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> 〜 <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> の競合箇所を編集して「手動マージを保存」できます）
+        </label>
+        <textarea id="conflict-manual-content" class="conflict-textarea" spellcheck="false"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button id="btn-resolve-local" class="action-btn">ローカルを採用</button>
+      <button id="btn-resolve-remote" class="action-btn">相手側を採用</button>
+      <button id="btn-resolve-both" class="action-btn">両方残す（複製）</button>
+      <button id="btn-resolve-manual" class="action-btn primary">手動マージを保存</button>
+    </div>
+  </div>
+
+  <!-- Modal 3: Revision History -->
+  <div id="modal-history" class="modal modal-wide hidden" role="dialog" aria-modal="true" aria-labelledby="modal-history-title">
+    <div class="modal-header">
+      <h3 id="modal-history-title">⏱ 変更履歴（スナップショット）</h3>
+      <button class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="history-layout">
+        <div id="history-list" class="history-list"></div>
+        <div class="history-diff-pane">
+          <div class="history-diff-head">
+            <span id="history-selected-info">履歴を選択すると現在のメモとの差分を表示します</span>
+            <button id="btn-restore-revision" class="action-btn primary hidden">このバージョンを復元</button>
+          </div>
+          <div id="history-diff-view" class="diff-view"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Settings -->
+  <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+    <div class="modal-header">
+      <h3 id="modal-settings-title">⚙ 環境・同期・アプリ設定</h3>
+      <button class="icon-btn modal-close" data-close-modal>✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="settings-section">
+        <h4>1. この端末の環境設定</h4>
+        <div class="form-grid">
+          <label class="field-group">
+            <span class="field-label">動作モード</span>
+            <select id="set-env-mode" class="text-input">
+              <option value="lgwan">LGWANモード（完全オフライン・外部通信を一切遮断）</option>
+              <option value="internet">インターネットモード（クラウド自動同期＋LGWAN連携）</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span class="field-label">端末名（同期履歴の識別用）</span>
+            <input id="set-device-name" type="text" class="text-input" placeholder="例: 職場LGWAN端末 / 自宅Mac / iPhone" />
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-section" id="cloud-settings-section">
+        <h4>2. インターネット側 自動同期設定（職場ネットPC ⇔ 自宅PC ⇔ スマホ）</h4>
+        <div id="cloud-disabled-notice" class="notice-box hidden">
+          現在 <strong>LGWANモード</strong> のため、外部クラウド同期は安全のため無効化されています。インターネット側端末で「インターネットモード」に切り替えると自動同期を設定できます。
+        </div>
+        <div id="cloud-settings-fields">
+          <label class="field-group">
+            <span class="field-label">自動同期先プロバイダー</span>
+            <select id="set-cloud-provider" class="text-input">
+              <option value="none">使用しない（ローカル保存のみ）</option>
+              <option value="github_gist">GitHub Private Gist（推奨・無料・サーバー不要）</option>
+              <option value="custom_api">カスタムHTTP同期API（同梱のCloudflare Worker / Pythonサーバー等）</option>
+            </select>
+          </label>
+
+          <!-- GitHub Gist Config -->
+          <div id="config-github-gist" class="provider-config hidden">
+            <label class="field-group">
+              <span class="field-label">GitHub Personal Access Token（gist権限のみ）</span>
+              <input id="set-gist-token" type="password" class="text-input" placeholder="ghp_... または github_pat_..." autocomplete="off" />
+            </label>
+            <label class="field-group">
+              <span class="field-label">Gist ID（初回は空欄のまま同期すると非公開Gistを自動作成します）</span>
+              <input id="set-gist-id" type="text" class="text-input" placeholder="2台目以降の端末では同じGist IDを入力" />
+            </label>
+            <p class="help-text">※トークンはこのブラウザのローカル領域にのみ保存され、LGWAN向け同期ファイルには一切含まれません。</p>
+          </div>
+
+          <!-- Custom HTTP API Config -->
+          <div id="config-custom-api" class="provider-config hidden">
+            <label class="field-group">
+              <span class="field-label">同期API エンドポイントURL</span>
+              <input id="set-api-url" type="url" class="text-input" placeholder="https://your-worker.workers.dev/sync" />
+            </label>
+            <label class="field-group">
+              <span class="field-label">認証トークン（Bearer Token）</span>
+              <input id="set-api-token" type="password" class="text-input" placeholder="任意のシークレット文字列" autocomplete="off" />
+            </label>
+          </div>
+
+          <!-- Cloud E2EE Config -->
+          <div id="cloud-e2ee-box" class="provider-config hidden">
+            <label class="checkbox-label" style="font-weight: 700;">
+              <input id="set-cloud-e2ee" type="checkbox" checked />
+              🔐 クラウド保存前にアプリ側で暗号化する（E2EE・強く推奨）
+            </label>
+            <p class="help-text" style="margin: 6px 0 8px;">
+              GitHub Gistや同期サーバーには暗号文のみを保存します。<strong>パスフレーズはこのブラウザのローカル領域にのみ保存され、クラウド側には一切送信・保存されません。</strong>
+            </p>
+            <div id="cloud-e2ee-pass-options">
+              <label class="checkbox-label" style="margin-bottom: 8px;">
+                <input id="set-cloud-use-shared-pass" type="checkbox" checked />
+                LGWAN連携の共有パスフレーズをそのまま使う
+              </label>
+              <div id="cloud-shared-pass-edit-wrap" class="field-group">
+                <span class="field-label">共有パスフレーズ（4文字以上・ここで直接入力／変更できます）</span>
+                <input id="set-shared-passphrase" type="password" class="text-input" placeholder="LGWAN連携・クラウド共通のパスフレーズを入力" autocomplete="off" />
+              </div>
+              <div id="cloud-custom-pass-wrap" class="field-group hidden">
+                <span class="field-label">クラウド専用パスフレーズ（4文字以上）</span>
+                <input id="set-cloud-passphrase" type="password" class="text-input" placeholder="4文字以上の暗号化パスフレーズを入力" autocomplete="off" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row-inline" id="cloud-auto-options">
+            <label class="checkbox-label">
+              <input id="set-auto-sync" type="checkbox" checked />
+              編集時・画面復帰時に自動でクラウド同期する
+            </label>
+            <button id="btn-test-cloud" class="action-btn">接続テスト</button>
+          </div>
+          <div id="cloud-test-result" class="test-result hidden"></div>
+          <div id="cloud-last-error" class="test-result error hidden"></div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h4>3. 画像圧縮・Markdownファイル操作</h4>
+        <div class="form-grid">
+          <label class="field-group">
+            <span class="field-label">貼り付け画像の最大幅 (px)</span>
+            <input id="set-img-maxwidth" type="number" min="400" max="2400" step="100" class="text-input" value="1200" />
+          </label>
+          <label class="field-group">
+            <span class="field-label">画像圧縮品質 (0.4〜0.95)</span>
+            <input id="set-img-quality" type="number" min="0.4" max="0.95" step="0.05" class="text-input" value="0.78" />
+          </label>
+        </div>
+        <div class="form-row-inline" style="margin-top: 10px;">
+          <button id="btn-import-md-files" class="action-btn">📄 .mdファイルを取り込み</button>
+          <input id="md-file-input" type="file" accept=".md,.markdown,.txt" multiple class="hidden" />
+          <button id="btn-export-all-md" class="action-btn">📦 全メモをMarkdown結合出力</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="action-btn modal-close" data-close-modal>閉じる</button>
+      <button id="btn-save-settings" class="action-btn primary">設定を保存</button>
+    </div>
+  </div>
+
+  <!-- Image Lightbox -->
+  <div id="lightbox" class="lightbox hidden">
+    <img id="lightbox-img" src="" alt="" />
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Offline Bundled Libraries (zero CDN) -->
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/mermaid.min.js"></script>
+
+  <!-- Application Modules -->
+  <script src="src/js/utils.js"></script>
+  <script src="src/js/crypto.js"></script>
+  <script src="src/js/storage.js"></script>
+  <script src="src/js/diff3.js"></script>
+  <script src="src/js/syncEngine.js"></script>
+  <script src="src/js/cloudSync.js"></script>
+  <script src="src/js/imageHelper.js"></script>
+  <script src="src/js/markdown.js"></script>
+  <script src="src/js/app.js"></script>
+</body>
+</html>

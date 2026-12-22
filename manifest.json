@@ -1,0 +1,10 @@
+{
+  "name": "LG-Note | LGWAN・インターネット連携Markdownメモ",
+  "short_name": "LG-Note",
+  "description": "LGWAN環境とインターネット環境を安全・最小手間で連携できる完全オフライン対応Markdownメモアプリ",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#1e293b",
+  "icons": []
+}

@@ -1,0 +1,21 @@
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+
+# Build artifacts (reproducible via `python3 scripts/build.py`)
+dist/
+
+# Local private sync data & secrets (NEVER commit!)
+sync-server/vault.json
+*.env
+.env.*
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
